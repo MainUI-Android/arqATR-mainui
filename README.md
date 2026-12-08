@@ -13,11 +13,11 @@ was checked and how.
 | Part | State |
 |---|---|
 | 6502 (NMOS with undocumented opcodes, 65C02s) | Passes SingleStepTests in full, cycle by cycle |
-| Atari 2600 | All 942 files run (two are sound demos with a black screen, as in Stella). Against Stella at frame 400: 486 identical, 791 within 1%; the rest mostly differ in game state. Controllers are told from the game's code and Stella's per-game facts. DPC+ and CDF (CDF, CDFJ, CDFJ+) boards run their ARM code on a Thumb interpreter; a DPC+ game and CDFJ and CDFJ+ test programs are identical to Stella. Games whose code talks to a SaveKey (or an AtariVox's memory) get one in the right port, kept as the save file. |
-| Atari 7800 | All games run, including SOUPER (Rikki & Vikki) and the XM homebrew. Against A7800 at frame 1200 of 126 games: 75 identical, 107 within 1%; the rest mostly differ in game state. Rampart (proto) waits on its attract screen until the stick moves. Not working: Pole Position II (beta), whose own copy of the BIOS's cartridge check rejects its `$FFF8` byte, so it restarts forever (real hardware would too); the two diagnostic carts and the development card. The BIOS itself is not run (games start as it leaves them); games whose header asks for a SaveKey or AtariVox get one in the second port, kept as the save file; the rest get a High Score Cart, which keeps their best scores in the save file. No YM2151 yet. |
-| Atari 5200 | All 181 games run with the BIOS, Bounty Bob Strikes Back included. Against atari800 (libretro) at frame 900 of 182 files: 81 identical, 124 within 1%; the rest are mostly prototypes and betas where one of the two is still on the BIOS logo, or game state. ANTIC's DMA takes its own cycles, and lines are drawn as the beam goes, so mid-line register changes show. |
-| Atari 400/800/XL/XE | Every file in the library runs (25 cartridges, 3 ATR and 3 ATX disks, an 8K cartridge saved as .atx), and the homebrew tried: Islands and Delete Me Hard (XEX), Doom 8-bit (ATR), Cosmic Hero 2 Prologue (SIC! cartridge, PAL), and two Atari Benelux cassettes. Cartridges: 8K, 16K, XEGS and SIC!, by size or CAR header. Disks through an 810 drive on the serial bus (games save to a blank disk in drive 2), ATX copy protection included (duplicate sectors by the disk's rotation, controller errors, weak bytes). XEX programs loaded as DOS does. CAS tapes through the program recorder: boot tapes boot with Start held, and BASIC tapes are CLOADed and RUN for you. Against atari800 at frame 900 of 26 cartridges: 5 identical, 17 within 1%. Altirra's Acid800 tests: 56 of 58 pass (ANTIC's DMA, line buffer, WSYNC, DLI and scrolling timing, GTIA's player shifters, collisions, phantom DMA and pseudo mode E, POKEY's timers, serial port and serial status, the drive's reply read bit by bit off SKSTAT). Not passed: ANTIC's HSCROL bug (playfield DMA running on past its stop into the next line), and the 65C816 test, which skips on a 6502. 800XL by default, 130XE and 800 (OS-B) by option; BASIC on for DOS disks and BASIC tapes. Not yet: the .scp flux format. |
-| Atari Lynx | Against Gearlynx at frame 1500 of 737 cartridges: 382 identical, 468 within 1%; the rest mostly differ in game state. Sideways games are turned; the UART loops back as on a lone Lynx (no link to a second one). BLL programs start with the hardware as the boot ROM leaves it. Not working: the cut-short .lnx of Rapid Racer, which Gearlynx can't start either (its .lyx works). |
+| Atari 2600 | Every game in my library runs (the sound demos show a black screen, as in Stella). Against Stella, most frames are identical or within 1%; the rest mostly differ in game state. Controllers are told from the game's code and Stella's per-game facts. DPC+ and CDF (CDF, CDFJ, CDFJ+) boards run their ARM code on a Thumb interpreter, identical to Stella on the games and test programs tried. Games whose code talks to a SaveKey (or an AtariVox's memory) get one in the right port, kept as the save file. |
+| Atari 7800 | Every game in my library runs, SOUPER and XM boards included. Against A7800, most frames are identical or within 1%; the rest mostly differ in game state. The diagnostic cart needs the BIOS option, as it checks the BIOS. Not working: a prototype whose own copy of the BIOS's cartridge check rejects its `$FFF8` byte, so it restarts forever (real hardware would too), a beta of the diagnostic cart that the BIOS turns away, and the development card, which runs code its development system's computer would have loaded. The XM has its YM2151, POKEY and 128K of RAM. By option the BIOS runs first (the Atari logo, and on NTSC its cartridge check); otherwise games start as it leaves them; games whose header asks for a SaveKey or AtariVox get one in the second port, kept as the save file; the rest get a High Score Cart, which keeps their best scores in the save file. |
+| Atari 5200 | Every game in my library runs with the BIOS. Against atari800 (libretro), most frames are identical or within 1%; the rest are mostly prototypes and betas where one of the two is still on the BIOS logo, or game state. ANTIC's DMA takes its own cycles, and lines are drawn as the beam goes, so mid-line register changes show. |
+| Atari 400/800/XL/XE | Every cartridge, disk and tape in my library runs, and the homebrew tried (XEX, ATR, SIC! cartridges, cassettes). Cartridges: 8K, 16K, XEGS and SIC!, by size or CAR header. Disks through an 810 drive on the serial bus (games save to a blank disk in drive 2), ATX images and SCP flux images keep their copy protection (duplicate sectors by the disk's rotation, controller errors, weak bytes). XEX programs loaded as DOS does. CAS tapes through the program recorder: boot tapes boot with Start held, and BASIC tapes are CLOADed and RUN for you. Against atari800, most cartridges are identical or within 1%. Altirra's Acid800 tests all pass but the 65C816 test, which skips on a 6502; that includes ANTIC's HSCROL bug, playfield DMA running on past a missed stop into the next lines (after Altirra's model). 800XL by default, 130XE and 800 (OS-B) by option; BASIC on for DOS disks and BASIC tapes. |
+| Atari Lynx | Against Gearlynx, most frames are identical or within 1%; the rest mostly differ in game state. Sideways games are turned. A core option links two Lynxes with a ComLynx cable, side by side, for games two people play over the cable. BLL programs start with the hardware as the boot ROM leaves it. Not working: a cut-short .lnx that Gearlynx can't start either (its .lyx works). |
 
 ## The libretro core
 
@@ -61,8 +61,11 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
 - **7800 High Score Cart:** games that look for it keep their best scores in the save file. The
   built-in cart is arqATR's own and stores scores the way Atari's does, so a save file works with
   either; the "7800 High Score Cart" option can use Atari's ROM instead (`hiscore.rom` in the system
-  folder) or leave the cart out. A new high score asks for initials: up and down change a letter,
-  fire keeps it, left goes back, and the end mark after `-` leaves the rest blank.
+  folder) or leave the cart out. A new high score asks for initials, starting from those of the
+  score it moves down: up and down change a letter, fire keeps it, left goes back, and the end mark
+  after `-` leaves the rest blank. With "Built-in, with the owner's name", a blank cart first asks
+  for its owner's name, as Atari's does: up and right or down and left change a character, fire
+  keeps it, the arrow steps back and the end mark finishes.
 - **Options:** the region, the 2600 controllers (auto by the game), the 5200 16K chip layout and the
   7800 High Score Cart.
   RetroArch's port device menu can also plug a 2600 joystick, paddles, keypad, driving controller
@@ -71,8 +74,8 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   RetroAchievements expects for the 2600, 7800 and Lynx (it has no 5200 set). Cheat codes are RAM
   writes: `address:value` in hex (`00D5:99`), several joined with `+`.
 
-`tools/corecheck.py` runs games in the core and in `atrrun` and compares their last frames: all
-1,292 games in the library above give the same frame both ways.
+`tools/corecheck.py` runs games in the core and in `atrrun` and compares their last frames: every
+game tried gives the same frame both ways.
 
 ## Building
 

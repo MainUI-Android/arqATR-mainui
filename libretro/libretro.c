@@ -58,7 +58,7 @@ static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
 static struct retro_core_option_v2_category optionCategories[] = {
 	{ "system", "System", "How closely the consoles are followed, the TV standard, the computer and its ROMs." },
-	{ "input", "Input", "What is plugged into the 2600's ports, and how the paddles turn." },
+	{ "input", "Input", "What is plugged into the 2600's ports, how the paddles turn, and the Lynx's ComLynx cable." },
 	{ "media", "Media and Saves", "The cartridge in the slot, and the 7800's High Score Cart." },
 	{ NULL, NULL, NULL },
 };
@@ -75,16 +75,20 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
 	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 starts its games as its BIOS would leave them, without one.",
+	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 has its own BIOS option.",
 		NULL, "system", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_atr_a78_bios", "7800 BIOS", NULL, "Run the BIOS at power-on, as the console does: the Atari logo, and on NTSC its check of the cartridge, before the game. Needs 7800 BIOS (U).rom, or 7800 BIOS (E).rom for PAL, in the system folder. A game the BIOS turns away starts without it. Applies on Restart.",
+		NULL, "system", { { "off", "Off" }, { "on", "On" }, { NULL, NULL } }, "off" },
 	{ "arq_atr_a26_left", "2600 Left Controller", NULL, "What is plugged into the 2600's left port. Auto goes by the game. Applies on Restart.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_a26_right", "2600 Right Controller", NULL, "What is plugged into the 2600's right port. Auto goes by the game. Applies on Restart.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_paddle", "2600 Paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
 		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
-	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies on Restart.",
-		NULL, "media", { { "builtin", "Built-in" }, { "atari", "Atari's" }, { "off", "Off" }, { NULL, NULL } }, "builtin" },
+	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies on Restart.",
+		NULL, "input", { { "off", "Off" }, { "two", "Two Lynxes" }, { NULL, NULL } }, "off" },
+	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; with the owner's name, a blank cart first asks for it, as Atari's does. Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies on Restart.",
+		NULL, "media", { { "builtin", "Built-in" }, { "builtin_owner", "Built-in, with the owner's name" }, { "atari", "Atari's" }, { "off", "Off" }, { NULL, NULL } }, "builtin" },
 	{ "arq_atr_a52_chips", "5200 16K Cartridge", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code. Applies on Restart.",
 		NULL, "media", { { "auto", "Auto" }, { "1", "One 16K chip" }, { "2", "Two 8K chips" }, { NULL, NULL } }, "auto" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
@@ -156,7 +160,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqATR";
 	info->library_version = ARQ_ATR_VERSION;
-	info->valid_extensions = "a26|bin|a52|a78|lnx|lyx|o|bll|atr|atx|xfd|car|rom|xex|cas";
+	info->valid_extensions = "a26|bin|a52|a78|lnx|lyx|o|bll|atr|atx|scp|xfd|car|rom|xex|cas";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -293,6 +297,12 @@ static void loadBios(enum AtrRegion region) {
 		names[0] = "lynxboot.img";
 	} else if (core->system == ATR_800) {
 		names[0] = optionIs(environ_cb, "arq_atr_a8_machine", "800") ? "ATARIOSB.ROM" : "ATARIXL.ROM";
+	} else if (core->system == ATR_7800 && optionIs(environ_cb, "arq_atr_a78_bios", "on")) {
+		// The game's TV system as the core tells it: the option, the header, then the name
+		bool header = gameSize >= 128 && !memcmp(gameData + 1, "ATARI7800", 9);
+		bool pal = region == ATR_REGION_PAL || (region == ATR_REGION_AUTO
+			&& ((header && (gameData[57] & 1)) || pathHas(gameName, "(pal") || pathHas(gameName, "(europe")));
+		names[0] = pal ? "7800 BIOS (E).rom" : "7800 BIOS (U).rom";
 	}
 	free(bios2);
 	bios2 = NULL;
@@ -307,7 +317,6 @@ static void loadBios(enum AtrRegion region) {
 		if (bios2Size != 4096) {
 			message("arqATR: hiscore.rom isn't a 4K file in the system folder; using the built-in High Score Cart");
 		}
-		return;
 	}
 	if (!names[0] || !environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir) {
 		return;
@@ -319,6 +328,9 @@ static void loadBios(enum AtrRegion region) {
 	}
 	if (!bios && core->system == ATR_5200) {
 		message("arqATR: 5200.rom isn't in the system folder; games may not start");
+	}
+	if (!bios && core->system == ATR_7800) {
+		message("arqATR: the 7800 BIOS isn't in the system folder; the game starts without it");
 	}
 	if (core->system == ATR_800) {
 		char path[1024];
@@ -474,6 +486,8 @@ static void describeInput(void) {
 	};
 	static const struct retro_input_descriptor lynx[] = {
 		PAD(0), D(0, A, "A"), D(0, B, "B"), D(0, L, "Option 1"), D(0, R, "Option 2"), D(0, START, "Pause"),
+		PAD(1), D(1, A, "A (second Lynx)"), D(1, B, "B (second Lynx)"), D(1, L, "Option 1 (second Lynx)"),
+		D(1, R, "Option 2 (second Lynx)"), D(1, START, "Pause (second Lynx)"),
 		{ 0, 0, 0, 0, NULL },
 	};
 	static const struct retro_input_descriptor a8[] = {
@@ -833,10 +847,13 @@ static void read800(struct AtrInput* in) {
 	in->key = code;
 }
 
+// Port 1 is a second Lynx's, when two are linked
 static void readLynx(struct AtrInput* in) {
-	in->port[0].buttons = stick(0, UP, DOWN, LEFT, RIGHT) | (button(0, RETRO_DEVICE_ID_JOYPAD_A) ? FIRE : 0)
-		| (button(0, RETRO_DEVICE_ID_JOYPAD_B) ? FIRE_B : 0) | (button(0, RETRO_DEVICE_ID_JOYPAD_L) ? LYNX_OPTION_1 : 0)
-		| (button(0, RETRO_DEVICE_ID_JOYPAD_R) ? LYNX_OPTION_2 : 0) | (button(0, RETRO_DEVICE_ID_JOYPAD_START) ? LYNX_PAUSE : 0);
+	for (int p = 0; p < 2; p++) {
+		in->port[p].buttons = stick(p, UP, DOWN, LEFT, RIGHT) | (button(p, RETRO_DEVICE_ID_JOYPAD_A) ? FIRE : 0)
+			| (button(p, RETRO_DEVICE_ID_JOYPAD_B) ? FIRE_B : 0) | (button(p, RETRO_DEVICE_ID_JOYPAD_L) ? LYNX_OPTION_1 : 0)
+			| (button(p, RETRO_DEVICE_ID_JOYPAD_R) ? LYNX_OPTION_2 : 0) | (button(p, RETRO_DEVICE_ID_JOYPAD_START) ? LYNX_PAUSE : 0);
+	}
 }
 
 void retro_run(void) {
