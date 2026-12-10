@@ -22,7 +22,7 @@ enum {
 	LYNX_OPTION_2 = 128, LYNX_PAUSE = 256
 };
 
-enum { WIDTH = 160, HEIGHT = 102, CYCLE_TICKS = 5, SPRITE_TICKS = 3 };
+enum { WIDTH = 160, HEIGHT = 102, CYCLE_TICKS = 5 };
 
 // The eight timers and, after them, the four sound channels, which count the same way
 struct Timer {
@@ -95,7 +95,8 @@ struct Lynx {
 	uint8_t sprctl0, sprctl1, sprcoll, sprinit, sprsys, sprgo, busen;
 	bool mathWarning, mathCarry, unsafe;
 	uint8_t pen[16];
-	uint32_t suzyAccesses;
+	// What the sprite engine's work costs, in twentieths of a tick
+	uint32_t suzyTime;
 	// The cartridge: a shift register picks the page, a counter the byte within it
 	uint8_t* cart;
 	uint32_t cartSize;
@@ -130,6 +131,9 @@ struct Lynx {
 	uint32_t* shown;
 	uint32_t* pair;
 	uint64_t stopAt;
+	// The next DRAM refresh, while one costs the CPU (refreshing), else UINT64_MAX. It follows from
+	// the rest, so it isn't saved.
+	uint64_t refreshAt;
 	// The picture, which each frame with the display on draws again, and it turned
 	uint32_t pixels[WIDTH * HEIGHT];
 	uint32_t rotated[WIDTH * HEIGHT];
@@ -269,6 +273,32 @@ static bool lazy(const struct Lynx* l, int i) {
 
 // --- The display
 
+// Whether the display fetches the given line from RAM
+static bool fetching(const struct Lynx* l, int line) {
+	return (l->dispctl & 1) && line >= 3 && line < 3 + HEIGHT;
+}
+
+// DRAM refresh takes the bus for 4 ticks every 256, unless the display is fetching a line, which
+// refreshes the RAM as it goes
+static bool refreshing(const struct Lynx* l) {
+	return !fetching(l, l->line);
+}
+
+static void refreshCheck(struct Lynx* l) {
+	if (!refreshing(l)) {
+		l->refreshAt = UINT64_MAX;
+	} else if (l->refreshAt == UINT64_MAX) {
+		l->refreshAt = (l->ticks | 255) + 1;
+	}
+}
+
+static __attribute__((noinline)) void refresh(struct Lynx* l) {
+	while (l->refreshAt <= l->ticks) {
+		l->ticks += 4;
+		l->refreshAt += 256;
+	}
+}
+
 static void makePalette(struct Lynx* l) {
 	for (int i = 0; i < 16; i++) {
 		uint32_t r = l->bluered[i] & 15, g = l->green[i] & 15, b = l->bluered[i] >> 4;
@@ -303,6 +333,7 @@ static void scanLine(struct Lynx* l) {
 		}
 	}
 	l->line++;
+	refreshCheck(l);
 }
 
 // --- Timers
@@ -332,8 +363,8 @@ static void rxShow(struct Lynx* l) {
 	}
 }
 
-// A byte in: a second waits behind the first if it came over the cable, or the first has been
-// there 800 µs; otherwise it takes the last one's place, an overrun
+// A byte in: a second waits behind the first if the other Lynx was sending while it came, or the
+// first has been there 800 µs; otherwise it takes the last one's place, an overrun
 static void rxPush(struct Lynx* l, uint8_t data, uint8_t flags, uint64_t now) {
 	bool room = !l->rxCount || (l->rxCount == 1 && (l->rxLinked || now - l->rxPushedAt >= 800 * 16));
 	if (!room) {
@@ -425,8 +456,8 @@ static void uartClock(struct Lynx* l) {
 		l->bitTicks = (uint32_t) (now - l->bitAt);
 	}
 	l->bitAt = now;
-	bool own = txLevel(l), level = own && peerLevel(l, now);
-	rxClock(l, level, own && !level, now);
+	bool own = txLevel(l), peer = peerLevel(l, now);
+	rxClock(l, own && peer, !peer, now);
 	if (!l->txActive) {
 		if (l->txHeld) {
 			if (l->txReadyWait && --l->txReadyWait) {
@@ -543,6 +574,7 @@ static void timerUnderflow(struct Lynx* l, int i) {
 		} else if (i == 2) {
 			l->line = 0;
 			l->frameDone = true;
+			refreshCheck(l);
 		}
 	} else {
 		soundSteps(l, t, l->clockAt, 0, 1);
@@ -611,9 +643,10 @@ static void timerNow(struct Lynx* l, int i) {
 	}
 }
 
-// The next look is due when the first timer runs out; the sound changed meanwhile is mixed
+// The next look is due when the first timer runs out or the RAM is next refreshed; the sound
+// changed meanwhile is mixed
 static void timersDone(struct Lynx* l) {
-	uint64_t due = UINT64_MAX;
+	uint64_t due = l->refreshAt;
 	for (int i = 0; i < 12; i++) {
 		if (l->timer[i].runsOut < due && !lazy(l, i)) {
 			due = l->timer[i].runsOut;
@@ -630,9 +663,15 @@ static void timersNow(struct Lynx* l) {
 	timersDone(l);
 }
 
+// The CPU's interrupt line: the UART's interrupt goes through while SERCTL enables one of its causes
+static inline uint8_t irqLine(const struct Lynx* l) {
+	return l->irqs & (l->serctl & 0xC0 ? 0xFF : 0xEF);
+}
+
 // Those that have run out
 static inline void timers(struct Lynx* l) {
 	if (l->ticks >= l->timerDue) {
+		refresh(l);
 		for (int i = 0; i < 12; i++) {
 			if (l->timer[i].runsOut <= l->ticks && !lazy(l, i)) {
 				timerNow(l, i);
@@ -640,8 +679,7 @@ static inline void timers(struct Lynx* l) {
 		}
 		timersDone(l);
 	}
-	// The UART's interrupt goes to the CPU while SERCTL enables one of its causes
-	l->cpu.irq = l->irqs & (l->serctl & 0xC0 ? 0xFF : 0xEF);
+	l->cpu.irq = irqLine(l);
 }
 
 // --- Suzy
@@ -663,7 +701,6 @@ enum {
 };
 
 static inline uint8_t suzyRam(struct Lynx* l, uint16_t address) {
-	l->suzyAccesses++;
 	return l->ram[address];
 }
 
@@ -689,10 +726,17 @@ static bool bits(struct Lynx* l, struct Bits* b, int count, unsigned* value) {
 	return true;
 }
 
+// A collision group (eight pixels of the screen) a row writes, preserves, or reads and writes
+enum { COLL_WRITE = 1, COLL_KEEP = 2, COLL_BOTH = 4 };
+
 struct Sprite {
 	int type;
 	uint8_t collision, hit;
 	bool collide, everOn;
+	// One row's work: pens decoded, packets, pixels made and how many landed, pixels XORed, and
+	// the collision groups touched
+	unsigned pens, packets, made, drawn, xored;
+	uint8_t groups[WIDTH / 8];
 };
 
 // One pixel of a sprite: what is drawn and what collides depends on the sprite's type and pen
@@ -701,6 +745,7 @@ static void pixel(struct Lynx* l, struct Sprite* s, int x, int y, uint8_t pen) {
 		return;
 	}
 	s->everOn = true;
+	s->drawn++;
 	bool transparent, quiet;
 	switch (s->type) {
 	case 0:
@@ -737,7 +782,7 @@ static void pixel(struct Lynx* l, struct Sprite* s, int x, int y, uint8_t pen) {
 		if (s->type == 0 && pen != 14) {
 			uint8_t byte = l->ram[at];
 			l->ram[at] = left ? (byte & 0x0F) | s->collision << 4 : (byte & 0xF0) | s->collision;
-			l->suzyAccesses += 2;
+			s->groups[x >> 3] |= COLL_WRITE;
 		} else if (!quiet) {
 			// The collision buffer keeps the number of the last sprite at each pixel; a sprite
 			// remembers the highest number it lands on
@@ -747,7 +792,9 @@ static void pixel(struct Lynx* l, struct Sprite* s, int x, int y, uint8_t pen) {
 				s->hit = old;
 			}
 			l->ram[at] = left ? (byte & 0x0F) | s->collision << 4 : (byte & 0xF0) | s->collision;
-			l->suzyAccesses += 2;
+			s->groups[x >> 3] |= COLL_BOTH;
+		} else if (pen == 14 && (s->type == 0 || s->type == 2 || s->type >= 6)) {
+			s->groups[x >> 3] |= COLL_KEEP;
 		}
 		if (l->jitMap && l->jitMap[at]) {
 			jitWritten(l->jit, at, 1);
@@ -761,19 +808,19 @@ static void pixel(struct Lynx* l, struct Sprite* s, int x, int y, uint8_t pen) {
 			value ^= left ? byte >> 4 : byte & 15;
 		}
 		l->ram[at] = left ? (byte & 0x0F) | value << 4 : (byte & 0xF0) | (value & 15);
-		l->suzyAccesses += s->type == 6 ? 2 : 1;
+		s->xored += s->type == 6;
 		if (l->jitMap && l->jitMap[at]) {
 			jitWritten(l->jit, at, 1);
 		}
 	}
 }
 
-// Draws one line of sprite data from x along dx, each source pixel hsize/256 pixels wide
-static void spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint16_t to, int x, int y, int dx,
+// Draws one line of sprite data from x along dx, each source pixel hsize/256 pixels wide, and
+// returns how many bytes of it Suzy fetched. A line stops at the first pixel past the far edge.
+static unsigned spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint16_t to, int x, int y, int dx,
 	int bpp, bool literal, uint32_t accum) {
 	struct Bits b = { .address = from, .end = to, .left = (uint16_t) (to - from) * 8 };
 	uint16_t hsize = reg16(l, SPRHSIZ);
-	bool render = (unsigned) y < HEIGHT;
 	unsigned value = 0;
 	for (;;) {
 		unsigned count = 1;
@@ -783,43 +830,65 @@ static void spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint16_t
 			if (!bits(l, &b, 5, &header) || header == 0) {
 				break;
 			}
+			s->packets++;
 			repeat = !(header & 0x10);
 			count = (header & 15) + 1;
 			if (repeat && !bits(l, &b, bpp, &value)) {
 				break;
 			}
 		}
-		bool ended = false;
 		while (count--) {
 			if (!repeat && !bits(l, &b, bpp, &value)) {
-				ended = true;
-				break;
+				return (uint16_t) (b.address - from);
 			}
+			s->pens++;
 			uint8_t pen = l->pen[value & 15];
 			accum += hsize;
 			int width = accum >> 8;
 			accum &= 0xFF;
-			if (render) {
-				for (int w = 0; w < width; w++) {
-					pixel(l, s, x, y, pen);
-					x += dx;
-				}
-				if ((dx > 0 && x >= WIDTH) || (dx < 0 && x < 0)) {
-					render = false;
-				}
-			} else {
-				x += dx * width;
+			s->made += width;
+			for (int w = 0; w < width; w++) {
+				pixel(l, s, x, y, pen);
+				x += dx;
+			}
+			if ((dx > 0 && x >= WIDTH) || (dx < 0 && x < 0)) {
+				return (uint16_t) (b.address - from);
 			}
 		}
-		if (ended) {
-			break;
-		}
 	}
+	return (uint16_t) (b.address - from);
+}
+
+// What drawing one row cost, in twentieths of a tick. Suzy is a pipeline: fetching (source and
+// screen bytes share the bus), decoding pens and making pixels overlap, and the slowest sets the
+// pace; collision, XOR and stretch and tilt come on top. A row off the top or bottom only walks
+// its pens if it's heading for the screen, and one that starts past the far edge stops at once.
+static uint32_t rowTime(const struct Sprite* s, unsigned fetched, int y, int dy, int depth) {
+	if ((unsigned) y >= HEIGHT) {
+		return (y < 0) == (dy > 0) ? (72 + 2 * s->pens) * 20 : 20 * 20;
+	}
+	if (!s->drawn && s->pens <= 1) {
+		return 46 * 20 + 10;
+	}
+	uint32_t bus = 50 * (fetched + (s->drawn + 1) / 2), decode = 39 * s->pens, make = 40 * s->made;
+	uint32_t time = 72 * 20 + (bus > decode ? (bus > make ? bus : make) : (decode > make ? decode : make));
+	time += 60 * s->packets + 40 * ((s->xored + 1) / 2);
+	for (int g = 0; g < WIDTH / 8; g++) {
+		uint8_t c = s->groups[g];
+		time += c & COLL_BOTH || c == (COLL_WRITE | COLL_KEEP) ? 269 : c & COLL_KEEP ? 78 : c ? 85 : 0;
+	}
+	if (depth >= 2) {
+		time += 8 * 20;
+	}
+	if (depth == 3) {
+		time += 18 * 20;
+	}
+	return time;
 }
 
 // Draws the list of sprites SCBNEXT heads, as SPRGO starts it
 static void sprites(struct Lynx* l) {
-	l->suzyAccesses = 0;
+	l->suzyTime = 0;
 	int guard = 0;
 	// The four quadrants in the order they are drawn, for each starting quadrant: down-right,
 	// down-left, up-right, up-left as bit 0 left, bit 1 up
@@ -832,6 +901,8 @@ static void sprites(struct Lynx* l) {
 		l->sprcoll = suzyRam(l, scb + 2);
 		setReg16(l, SCBNEXT, suzyRam(l, scb + 3) | suzyRam(l, scb + 4) << 8);
 		uint16_t at = scb + 5;
+		// Its five-byte header is read even when it's skipped
+		l->suzyTime += 12 * 20;
 		if (l->sprctl1 & 4) {
 			continue;
 		}
@@ -842,6 +913,8 @@ static void sprites(struct Lynx* l) {
 		// The rest of the block as deep as SPRCTL1 says: sizes, then stretch, then tilt. Stretch
 		// and tilt not loaded are zero.
 		int depth = l->sprctl1 >> 4 & 3;
+		// Setting up an active one, longer for the sizes, stretch, tilt and pens it loads
+		l->suzyTime += (55 + (depth ? 4 + 4 * depth : 0) + (l->sprctl1 & 8 ? 0 : 8)) * 20;
 		setReg16(l, STRETCH, 0);
 		setReg16(l, TILT, 0);
 		static const int words[4] = { 0, 2, 3, 4 };
@@ -877,10 +950,13 @@ static void sprites(struct Lynx* l) {
 			uint16_t line = reg16(l, SPRDLINE);
 			uint8_t offset = suzyRam(l, line);
 			setReg16(l, SPRDLINE, line + offset);
+			// Reading the offset, and turning away a line that changes quadrant or makes no rows
+			l->suzyTime += 2 * 20;
 			if (offset <= 1) {
 				if (offset == 0) {
 					break;
 				}
+				l->suzyTime += 18 * 20;
 				// The next quadrant starts from the origin again, a pixel over when it goes the
 				// other way from the first, so the origin's row or column isn't drawn twice
 				quadrant = (quadrant + 1) & 3;
@@ -898,12 +974,19 @@ static void sprites(struct Lynx* l) {
 			vaccum += reg16(l, SPRVSIZ);
 			int rows = (int16_t) (vaccum >> 8);
 			vaccum &= 0xFF;
+			if (rows <= 0) {
+				l->suzyTime += 18 * 20;
+			}
 			for (int row = 0; row < rows; row++) {
 				int x = hpos;
 				if ((dir & 1) != (first & 1)) {
 					x += dx;
 				}
-				spriteLine(l, &s, line + 1, line + offset, x, y, dx, bpp, literal, size & 1 ? 0 : reg16(l, HSIZOFF));
+				s.pens = s.packets = s.made = s.drawn = s.xored = 0;
+				memset(s.groups, 0, sizeof(s.groups));
+				unsigned fetched = spriteLine(l, &s, line + 1, line + offset, x, y, dx, bpp, literal,
+					size & 1 ? 0 : reg16(l, HSIZOFF));
+				l->suzyTime += rowTime(&s, fetched, y, dy, depth);
 				y += dy;
 				// Tilt moves each row's start, stretch widens it; both carry on into the next
 				// quadrant, and the stretched size stays in the register
@@ -922,15 +1005,33 @@ static void sprites(struct Lynx* l) {
 		}
 		if (s.collide && (s.type == 2 || s.type == 3 || s.type == 4 || s.type == 6 || s.type == 7)) {
 			l->ram[depository] = s.hit;
-			l->suzyAccesses++;
 		}
 		if (l->sprgo & 4) {
 			// Everon: whether any of the sprite landed on the screen
 			l->ram[depository] = s.everOn ? l->ram[depository] & 0x7F : l->ram[depository] | 0x80;
 		}
 	}
-	// The CPU is stopped while Suzy has the bus
-	l->ticks += (uint64_t) l->suzyAccesses * SPRITE_TICKS;
+}
+
+// Suzy works through a sprite list only while the CPU sleeps, and loses about 150 ticks of a line
+// the display fetches. An interrupt wakes the CPU, and Suzy waits for it to sleep again; one the
+// CPU won't take would keep it awake for good, so then Suzy finishes.
+static void suzyWait(struct Lynx* l) {
+	const struct Timer* t = &l->timer[0];
+	while (l->suzyTime) {
+		if (irqLine(l) && !(l->cpu.p & FLAG_I)) {
+			return;
+		}
+		uint64_t length = (uint64_t) (t->backup + 1) << (4 + (t->control & 7));
+		uint64_t pace = fetching(l, l->line) && length > 300 ? length - 150 : length;
+		uint64_t left = ((uint64_t) l->suzyTime * length + 20 * pace - 1) / (20 * pace);
+		uint64_t until = l->timerDue > l->ticks ? l->timerDue : l->ticks;
+		until = l->ticks + left < until ? l->ticks + left : until;
+		uint64_t work = (until - l->ticks) * pace * 20 / length;
+		l->suzyTime = work >= l->suzyTime ? 0 : l->suzyTime - (uint32_t) work;
+		l->ticks = until;
+		timers(l);
+	}
 }
 
 static void multiply(struct Lynx* l) {
@@ -1103,7 +1204,10 @@ static uint8_t suzyRead(struct Lynx* l, uint8_t at) {
 	case 0x88:
 		return 0x01;
 	case 0x92:
-		return (l->mathWarning ? 0x40 : 0) | (l->mathCarry ? 0x20 : 0) | (l->sprsys & 0x18) | (l->unsafe ? 4 : 0);
+		// Polling for the end of a sprite list waits as sleeping would
+		suzyWait(l);
+		return (l->mathWarning ? 0x40 : 0) | (l->mathCarry ? 0x20 : 0) | (l->sprsys & 0x18) | (l->unsafe ? 4 : 0) |
+			(l->suzyTime ? 1 : 0);
 	case 0xB0: {
 		uint32_t b = l->input.port[0].buttons;
 		// A game drawn sideways is played with the Lynx held sideways, so the pad turns with the
@@ -1316,6 +1420,16 @@ static uint8_t mikeyRead(struct Lynx* l, uint8_t at) {
 	}
 }
 
+// A borrow in written to a timer or sound channel is one clock of it, counting or not
+static void borrowClock(struct Lynx* l, struct Timer* t) {
+	if (t->count) {
+		t->count--;
+	} else {
+		l->clockAt = l->ticks;
+		timerUnderflow(l, (int) (t - l->timer));
+	}
+}
+
 static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 	if (at < 0x40) {
 		struct Timer* t = &l->timer[at < 0x20 ? at >> 2 : 8 + ((at - 0x20) >> 3)];
@@ -1346,6 +1460,12 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 				break;
 			default:
 				t->shift = (t->shift & 0x0FF) | (value & 0xF0) << 4;
+				t->done = value & 8;
+				if (value & 2) {
+					borrowClock(l, t);
+					timerNow(l, (int) (t - l->timer));
+					timersDone(l);
+				}
 				return;
 			}
 		}
@@ -1368,6 +1488,9 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 			t->done = value & 8;
 			t->borrowOut = value & 1;
 			break;
+		}
+		if (reg == 3 && (value & 2)) {
+			borrowClock(l, t);
 		}
 		timerNow(l, (int) (t - l->timer));
 		timersDone(l);
@@ -1394,6 +1517,10 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 	case 0x81:
 		l->irqs |= value;
 		break;
+	case 0x91:
+		// CPUSLEEP
+		suzyWait(l);
+		break;
 	case 0x87:
 		l->sysctl = value;
 		cartStrobe(l, value & 1);
@@ -1413,6 +1540,7 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 		break;
 	case 0x92:
 		l->dispctl = value;
+		refreshCheck(l);
 		break;
 	case 0x94:
 		l->dispadr = (l->dispadr & 0xFF00) | value;
@@ -1434,6 +1562,15 @@ static void mikeyWrite(struct Lynx* l, uint8_t at, uint8_t value) {
 
 // --- The bus
 
+// Mikey serves the timers and then the sound channels one 16 MHz tick each, every microsecond, and
+// a register of one waits for its turn: timer i's is tick 8 + i, the timers counting at tick 0
+static __attribute__((noinline)) void mikeyTurn(struct Lynx* l, uint16_t address) {
+	if ((address & 0xC0) == 0) {
+		unsigned turn = address & 0x20 ? 8 + (address >> 3 & 3) : address >> 2 & 7;
+		l->ticks += (turn + 8 - (unsigned) l->ticks) & 15;
+	}
+}
+
 static inline uint8_t memoryRead(struct Lynx* l, uint16_t address) {
 	if (address >= 0xFC00) {
 		if (address < 0xFD00) {
@@ -1444,6 +1581,7 @@ static inline uint8_t memoryRead(struct Lynx* l, uint16_t address) {
 			}
 		} else if (address < 0xFE00) {
 			if (!(l->mapctl & 2)) {
+				mikeyTurn(l, address);
 				timersNow(l);
 				timers(l);
 				return mikeyRead(l, address);
@@ -1501,6 +1639,7 @@ static inline void busWrite(struct Lynx* l, uint16_t address, uint8_t value) {
 		}
 	} else if (address < 0xFE00) {
 		if (!(l->mapctl & 2)) {
+			mikeyTurn(l, address);
 			timersNow(l);
 			timers(l);
 			mikeyWrite(l, address, value);
@@ -1549,10 +1688,13 @@ static void power(struct Lynx* l) {
 	l->irqs = 0;
 	l->dispctl = 0;
 	l->line = 0;
+	l->refreshAt = UINT64_MAX;
+	refreshCheck(l);
 	l->shifter = 0;
 	l->counter = 0;
 	l->strobe = false;
 	l->sprsys = 0;
+	l->suzyTime = 0;
 	l->mstereo = 0;
 	l->eepromState = 0;
 	l->eepromDo = true;
@@ -1838,6 +1980,8 @@ static void runTo(struct Lynx* l, uint64_t until) {
 			l->frameDone = false;
 		}
 	}
+	// Compiled code may stop with something due that the interpreter would have run by now
+	timers(l);
 	l->stopAt = UINT64_MAX;
 }
 
@@ -1850,8 +1994,14 @@ static void endFrame(struct Lynx* l) {
 }
 
 // Two Lynxes in step, a slice at a time: what the first sends reaches the second as it happens,
-// and what the second sends reaches the first a slice late at most
+// and what the second sends reaches the first a slice late at most. That stays under half a bit
+// on the wire, so the first never misses the start of a frame.
 enum { SLICE_TICKS = 512 };
+
+static uint64_t slice(const struct Lynx* l) {
+	uint32_t a = l->bitTicks, b = l->peer->bitTicks, bit = !a || (b && b < a) ? b : a;
+	return bit && bit < 2 * SLICE_TICKS ? bit / 2 : SLICE_TICKS;
+}
 
 static void run(void* console, const struct AtrInput* input) {
 	struct Lynx* l = console;
@@ -1866,7 +2016,7 @@ static void run(void* console, const struct AtrInput* input) {
 	peer->input = *input;
 	peer->input.port[0] = input->port[1];
 	while (!l->frameDone && l->ticks - l->frameStart < FRAME_LIMIT) {
-		runTo(l, l->ticks + SLICE_TICKS);
+		runTo(l, l->ticks + slice(l));
 		runTo(peer, l->ticks);
 	}
 	endFrame(l);
@@ -1980,6 +2130,11 @@ static void loadOne(struct Lynx* l, const uint8_t* data) {
 	}
 	memcpy(l, data, STATE_SIZE);
 	l->cart = cart;
+	l->refreshAt = UINT64_MAX;
+	refreshCheck(l);
+	if (l->refreshAt < l->timerDue) {
+		l->timerDue = l->refreshAt;
+	}
 	if (jit) {
 		jitMemory(jit, ramTop(l), l->pageMode);
 	}
