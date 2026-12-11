@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "atr.h"
 #include "common/blip.h"
+#include "common/state.h"
 #include "cpu/jit.h"
 #include "cpu/m6502.h"
 #include "crc32.h"
@@ -734,9 +735,10 @@ struct Sprite {
 	uint8_t collision, hit;
 	bool collide, everOn;
 	// One row's work: pens decoded, packets, pixels made and how many landed, pixels XORed, and
-	// the collision groups touched
+	// the collision groups touched; clipped when the far edge stopped a 1-bit row with source left
 	unsigned pens, packets, made, drawn, xored;
 	uint8_t groups[WIDTH / 8];
+	bool clipped;
 };
 
 // One pixel of a sprite: what is drawn and what collides depends on the sprite's type and pen
@@ -852,6 +854,9 @@ static unsigned spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint
 				x += dx;
 			}
 			if ((dx > 0 && x >= WIDTH) || (dx < 0 && x < 0)) {
+				struct Bits rest = b;
+				unsigned next;
+				s->clipped = bpp == 1 && (count || (bits(l, &rest, literal ? 1 : 5, &next) && (literal || next)));
 				return (uint16_t) (b.address - from);
 			}
 		}
@@ -860,9 +865,11 @@ static unsigned spriteLine(struct Lynx* l, struct Sprite* s, uint16_t from, uint
 }
 
 // What drawing one row cost, in twentieths of a tick. Suzy is a pipeline: fetching (source and
-// screen bytes share the bus), decoding pens and making pixels overlap, and the slowest sets the
-// pace; collision, XOR and stretch and tilt come on top. A row off the top or bottom only walks
-// its pens if it's heading for the screen, and one that starts past the far edge stops at once.
+// screen bytes share the bus), decoding pens and packet headers and making pixels overlap, and the
+// slowest sets the pace; collision, XOR and stretch and tilt come on top. The last eight screen
+// bytes drain from the pixel FIFO while the next row starts, and a 1-bit row the far edge cuts
+// short skips its natural end. A row off the top or bottom only walks its pens if it's heading
+// for the screen, and one that starts past the far edge stops at once.
 static uint32_t rowTime(const struct Sprite* s, unsigned fetched, int y, int dy, int depth) {
 	if ((unsigned) y >= HEIGHT) {
 		return (y < 0) == (dy > 0) ? (72 + 2 * s->pens) * 20 : 20 * 20;
@@ -870,9 +877,14 @@ static uint32_t rowTime(const struct Sprite* s, unsigned fetched, int y, int dy,
 	if (!s->drawn && s->pens <= 1) {
 		return 46 * 20 + 10;
 	}
-	uint32_t bus = 50 * (fetched + (s->drawn + 1) / 2), decode = 39 * s->pens, make = 40 * s->made;
+	unsigned bytes = (s->drawn + 1) / 2;
+	uint32_t bus = 50 * fetched + 56 * (bytes > 8 ? bytes - 8 : 0);
+	uint32_t decode = 39 * s->pens + 60 * s->packets, make = 40 * s->made + 60 * s->packets;
 	uint32_t time = 72 * 20 + (bus > decode ? (bus > make ? bus : make) : (decode > make ? decode : make));
-	time += 60 * s->packets + 40 * ((s->xored + 1) / 2);
+	time += 40 * ((s->xored + 1) / 2);
+	if (s->clipped) {
+		time -= 5 * 20;
+	}
 	for (int g = 0; g < WIDTH / 8; g++) {
 		uint8_t c = s->groups[g];
 		time += c & COLL_BOTH || c == (COLL_WRITE | COLL_KEEP) ? 269 : c & COLL_KEEP ? 78 : c ? 85 : 0;
@@ -983,6 +995,7 @@ static void sprites(struct Lynx* l) {
 					x += dx;
 				}
 				s.pens = s.packets = s.made = s.drawn = s.xored = 0;
+				s.clipped = false;
 				memset(s.groups, 0, sizeof(s.groups));
 				unsigned fetched = spriteLine(l, &s, line + 1, line + offset, x, y, dx, bpp, literal,
 					size & 1 ? 0 : reg16(l, HSIZOFF));
@@ -2122,14 +2135,74 @@ static bool stateSave(void* console, uint8_t* data) {
 	return true;
 }
 
-static void loadOne(struct Lynx* l, const uint8_t* data) {
-	uint8_t* cart = l->cart;
+// A state brought into the range a Lynx can be in, or false if it is for another game
+static bool loaded(struct Lynx* s, const struct Lynx* l) {
+	if (s->cartSize != l->cartSize) {
+		return false;
+	}
+	// What the cartridge's header and the options set, and the boot ROM
+	s->cart = l->cart;
+	memcpy(s->bankStart, l->bankStart, sizeof(s->bankStart));
+	memcpy(s->bankSize, l->bankSize, sizeof(s->bankSize));
+	memcpy(s->bankShift, l->bankShift, sizeof(s->bankShift));
+	s->audinBanking = l->audinBanking;
+	s->rotation = l->rotation;
+	s->eepromBits = l->eepromBits;
+	s->eepromWide = l->eepromWide;
+	memcpy(s->boot, l->boot, sizeof(s->boot));
+	s->noBoot = l->noBoot;
+	STATE_BELOW(s->eepromAddress, 1u << s->eepromBits);
+	STATE_BELOW(s->eepromState, 5);
+	// The timers with a clock of their own caught up at the frame's end
+	for (int i = 0; i < 12; i++) {
+		struct Timer* t = &s->timer[i];
+		if ((t->control & 8) && (t->control & 7) != 7 && (t->last > s->ticks || s->ticks - t->last > 1u << 24)) {
+			t->last = s->ticks;
+		}
+		STATE_WITHIN(t->cellSum, -(1 << 24), 1 << 24);
+		bool* const flags[] = { &t->done, &t->lastClock, &t->borrowIn, &t->borrowOut };
+		for (int k = 0; k < 4; k++) {
+			STATE_BOOL(*flags[k]);
+		}
+	}
+	if (s->frameStart > s->ticks || s->ticks - s->frameStart > 1u << 24) {
+		s->frameStart = s->ticks;
+	}
+	// The serial port: a frame is eleven bits, two bytes wait, eight frames from the other Lynx
+	STATE_BELOW(s->txBit, 12);
+	STATE_BELOW(s->rxStep, 11);
+	s->rxHead &= 1;
+	STATE_BELOW(s->rxCount, 3);
+	STATE_BELOW(s->wireCount, 9);
+	for (int i = 0; i < s->wireCount; i++) {
+		if (!s->wire[i].bitTicks) {
+			s->wire[i].bitTicks = 1;
+		}
+	}
+	STATE_WITHIN(s->line, 0, 512);
+	STATE_WITHIN(s->soundLevel[0], -(1 << 24), 1 << 24);
+	STATE_WITHIN(s->soundLevel[1], -(1 << 24), 1 << 24);
+	for (int i = 0; i < 16; i++) {
+		s->pen[i] &= 15;
+	}
+	bool* const flags[] = { &s->streamOpen, &s->pageMode, &s->txActive, &s->txHeld, &s->txReady, &s->txEmpty,
+		&s->txChained, &s->rxNinthIn, &s->rxLinked, &s->rxReady, &s->rxNinth, &s->parityError, &s->framingError,
+		&s->rxBreak, &s->overrun, &s->frameDone, &s->mathWarning, &s->mathCarry, &s->unsafe, &s->strobe,
+		&s->addressData, &s->eepromClock, &s->eepromDo, &s->eepromWritable };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		STATE_BOOL(*flags[i]);
+	}
+	m6502Loaded(&s->cpu);
+	blipLoaded(&s->blip, l->blip.factor);
+	return true;
+}
+
+static void loadOne(struct Lynx* l, const struct Lynx* s) {
 	struct Jit* jit = l->jit;
 	if (jit) {
-		jitReloading(jit, l->ram, data + offsetof(struct Lynx, ram), sizeof(l->ram));
+		jitReloading(jit, l->ram, s->ram, sizeof(l->ram));
 	}
-	memcpy(l, data, STATE_SIZE);
-	l->cart = cart;
+	memcpy(l, s, STATE_SIZE);
 	l->refreshAt = UINT64_MAX;
 	refreshCheck(l);
 	if (l->refreshAt < l->timerDue) {
@@ -2145,12 +2218,26 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	if (size != stateSize(l)) {
 		return false;
 	}
-	loadOne(l, data);
-	if (l->peer) {
-		loadOne(l->peer, data + STATE_SIZE);
-		memcpy(l->peer->pixels, data + 2 * STATE_SIZE, sizeof(l->pixels));
+	// Both Lynxes are checked before either is overwritten
+	struct Lynx* s = malloc(2 * sizeof(*s));
+	if (!s) {
+		return false;
 	}
-	return true;
+	memcpy(&s[0], data, STATE_SIZE);
+	bool ok = loaded(&s[0], l);
+	if (ok && l->peer) {
+		memcpy(&s[1], data + STATE_SIZE, STATE_SIZE);
+		ok = loaded(&s[1], l->peer);
+	}
+	if (ok) {
+		loadOne(l, &s[0]);
+		if (l->peer) {
+			loadOne(l->peer, &s[1]);
+			memcpy(l->peer->pixels, data + 2 * STATE_SIZE, sizeof(l->pixels));
+		}
+	}
+	free(s);
+	return ok;
 }
 
 static uint8_t* memory(void* console, enum AtrMemory which, size_t* size) {

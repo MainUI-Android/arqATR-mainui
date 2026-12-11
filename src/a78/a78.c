@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "a78.h"
+#include "common/state.h"
 #include "cpu/jit.h"
 #include "crc32.h"
 
@@ -581,6 +582,9 @@ static inline bool holey(const struct Maria* m, uint16_t address) {
 static int cells(struct A78* a, uint16_t address, uint8_t x, uint8_t palette, bool wide) {
 	struct Maria* m = &a->maria;
 	uint8_t data = peek(a, address);
+	if (!data && !m->kangaroo) {
+		return wide ? 2 : 4;
+	}
 	uint8_t* line = m->lineRam[m->active];
 	palette <<= 2;
 	if (wide) {
@@ -709,23 +713,28 @@ static void showLine(struct A78* a, int line, int end) {
 		uint8_t c = i & 3 ? m->palette[i] : m->palette[0];
 		colors[i] = a->colors[m->colorKill ? c & 0x0F : c];
 	}
-	for (int x = from; x < end; x++) {
-		uint8_t c = in[x];
-		switch (m->readMode) {
-		case 2:
-			// 320B and 320D
+	switch (m->readMode) {
+	case 2:
+		// 320B and 320D
+		for (int x = from; x < end; x++) {
+			uint8_t c = in[x];
 			out[2 * x] = colors[(c & 0x10) | (c & 2) | (c >> 3 & 1)];
 			out[2 * x + 1] = colors[(c & 0x10) | (c << 1 & 2) | (c >> 2 & 1)];
-			break;
-		case 3:
-			// 320A and 320C
+		}
+		break;
+	case 3:
+		// 320A and 320C
+		for (int x = from; x < end; x++) {
+			uint8_t c = in[x];
 			out[2 * x] = colors[(c & 0x1C) | (c & 2)];
 			out[2 * x + 1] = colors[(c & 0x1C) | (c << 1 & 2)];
-			break;
-		default:
-			out[2 * x] = out[2 * x + 1] = colors[c];
-			break;
 		}
+		break;
+	default:
+		for (int x = from; x < end; x++) {
+			out[2 * x] = out[2 * x + 1] = colors[in[x]];
+		}
+		break;
 	}
 }
 
@@ -764,12 +773,18 @@ static void advanceSlow(struct A78* a, int clocks) {
 		a->cycleClocks &= 3;
 		riotClocks(&a->riot, (uint32_t) cycles);
 		if (a->cart.pokeyAt) {
-			while (cycles--) {
+			while (cycles > 0) {
+				int quiet = pokeyQuietCycles(&a->pokey, cycles);
+				if (quiet) {
+					cycles -= quiet;
+					continue;
+				}
 				int before = a->pokey.level;
-				pokeyClock(&a->pokey);
+				pokeyFullCycle(&a->pokey);
 				if (a->pokey.level != before) {
 					sound(a, a->line * LINE_CLOCKS + a->lineClock);
 				}
+				cycles--;
 			}
 		}
 		if (a->lineClock < next) {
@@ -1460,21 +1475,100 @@ static bool stateSave(void* console, uint8_t* data) {
 	return true;
 }
 
+// A state brought into the range this console can be in, or false if it is for another game or
+// another setup (region, expansions, controllers)
+static bool loaded(struct A78* s, const struct A78* a) {
+	struct A78Cart* c = &s->cart;
+	const struct A78Cart* live = &a->cart;
+	STATE_BOOL(s->pal);
+	STATE_BOOL(s->xm);
+	STATE_BOOL(s->hsc);
+	STATE_BOOL(s->saveKey);
+	if (c->size != live->size || c->type != live->type || c->kind != live->kind || s->pal != a->pal || s->xm != a->xm
+		|| s->hsc != a->hsc || s->saveKey != a->saveKey) {
+		return false;
+	}
+	// What the header and the board set
+	c->rom = s->rom = a->rom;
+	c->romAt4000 = live->romAt4000;
+	c->bank6At4000 = live->bank6At4000;
+	c->mirrorRam = live->mirrorRam;
+	c->ramSize = live->ramSize;
+	c->pokeyAt = live->pokeyAt;
+	c->ramGuess = live->ramGuess;
+	s->lines = a->lines;
+	s->height = a->height;
+	// A page is read through its bank, so a bank starts on a page
+	for (int i = 0; i < 6; i++) {
+		if (c->map[i] != A78_UNMAPPED && c->size % 0x100 == 0 && (c->map[i] % c->size) & 0xFF) {
+			return false;
+		}
+	}
+	if (c->kind == A78_SOUPER && c->size >= 0x4000) {
+		c->souperBank %= c->size / 0x4000;
+	}
+	c->vBank &= 0x7000;
+	c->dBank &= 0x7000;
+	struct Maria* m = &s->maria;
+	STATE_BELOW(m->active, 2);
+	m->offset &= 15;
+	m->holey &= 3;
+	m->readMode &= 3;
+	for (int i = 0; i < 2; i++) {
+		for (int x = 0; x < 160; x++) {
+			m->lineRam[i][x] &= 0x1F;
+		}
+	}
+	bool* const flags[] = { &m->nmi, &m->dmaOn, &m->colorKill, &m->twoByteChars, &m->kangaroo, &m->writeMode, &m->vblank,
+		&s->dmaDone, &s->wsync, &s->frameDone, &s->mariaFetch, &s->ymUsed, &s->inptLocked, &s->biosRefused };
+	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		STATE_BOOL(*flags[i]);
+	}
+	STATE_WITHIN(s->line, 0, s->lines - 1);
+	STATE_WITHIN(s->lineClock, 0, LINE_CLOCKS);
+	STATE_WITHIN(s->cycleClocks, 0, 3);
+	STATE_BELOW(s->soundStep, 3);
+	STATE_WITHIN(s->soundLevel, -(1 << 24), 1 << 24);
+	STATE_WITHIN(s->ymLevel, -(1 << 24), 1 << 24);
+	// The YM2151 catches up to MARIA's clock a frame at a time at most
+	if (s->ymUsed && s->time - s->ymTime > 1u << 30 && s->time > s->ymTime) {
+		s->ymTime = s->time - (1u << 30);
+	}
+	STATE_BELOW(s->ymRemainder, 7159090);
+	m6502Loaded(&s->cpu);
+	riotLoaded(&s->riot);
+	tiaSoundLoaded(&s->tia);
+	pokeyLoaded(&s->pokey);
+	ym2151Loaded(&s->ym);
+	saveKeyLoaded(&s->key, a->key.writeCycles);
+	blipLoaded(&s->blip, a->blip.factor);
+	return true;
+}
+
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A78* a = console;
 	if (size != stateSize(a)) {
 		return false;
 	}
-	uint8_t* rom = a->rom;
-	if (a->xmRam) {
-		memcpy(a->xmRam, data + STATE_SIZE, 0x20000);
+	struct A78* s = malloc(sizeof(*s));
+	if (!s) {
+		return false;
 	}
-	if (a->jit) {
-		jitReloading(a->jit, a->ram, data + offsetof(struct A78, ram), sizeof(a->ram));
+	memcpy(s, data, STATE_SIZE);
+	bool ok = loaded(s, a);
+	if (ok) {
+		if (a->xmRam) {
+			memcpy(a->xmRam, data + STATE_SIZE, 0x20000);
+		}
+		if (a->jit) {
+			jitReloading(a->jit, a->ram, s->ram, sizeof(a->ram));
+		}
+		memcpy(a, s, STATE_SIZE);
 	}
-	memcpy(a, data, STATE_SIZE);
-	a->rom = rom;
-	a->cart.rom = rom;
+	free(s);
+	if (!ok) {
+		return false;
+	}
 	pages(a);
 	if (a->jit) {
 		jitMapAll(a);

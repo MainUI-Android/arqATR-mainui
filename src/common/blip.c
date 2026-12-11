@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "blip.h"
+#include "state.h"
 
 #include <math.h>
 #include <string.h>
@@ -172,7 +173,7 @@ int blipRead(struct Blip* b, int16_t* samples, int max) {
 			sum += in[i];
 			int32_t s = sum >> 15;
 			// A gentle high-pass takes out the chips' DC level
-			sum -= s << 6;
+			sum -= s * 64;
 			samples[i * 2 + channel] = s < -32768 ? -32768 : s > 32767 ? 32767 : s;
 		}
 		b->integrator[channel] = sum;
@@ -182,4 +183,26 @@ int blipRead(struct Blip* b, int16_t* samples, int max) {
 	b->available -= count;
 	b->offset -= (uint64_t) count << 32;
 	return count;
+}
+
+void blipLoaded(struct Blip* b, uint64_t factor) {
+	b->factor = factor;
+	int const ready = b->offset >> 32 < BLIP_CAPACITY ? (int) (b->offset >> 32) : BLIP_CAPACITY;
+	STATE_WITHIN(b->available, 0, ready);
+	// The samples a sound leaves add up, as blipRead and the taps add them, within 32 bits; a buffer
+	// that wouldn't is no sound's, and goes
+	bool fits = true;
+	for (int channel = 0; channel < 2 && fits; channel++) {
+		int64_t sum = b->integrator[channel];
+		for (int i = 0; i < BLIP_CAPACITY + BLIP_TAPS && fits; i++) {
+			int32_t const v = b->buffer[channel][i];
+			sum += v;
+			sum -= (sum >> 15) * 64;
+			fits = v > -(1 << 30) && v < 1 << 30 && sum > INT32_MIN && sum < INT32_MAX;
+		}
+	}
+	if (!fits) {
+		memset(b->buffer, 0, sizeof(b->buffer));
+		memset(b->integrator, 0, sizeof(b->integrator));
+	}
 }
