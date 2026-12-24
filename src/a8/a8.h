@@ -27,7 +27,7 @@ enum {
 enum { A8_START = 1, A8_SELECT = 2, A8_OPTION = 4, A8_RESET = 8, A8_BREAK = 16 };
 enum { A8_KEY_DOWN = 0x100, A8_KEY_SHIFT = 0x40, A8_KEY_CONTROL = 0x80 };
 
-enum { A8_WIDTH = 384, A8_HEIGHT = 240, A8_FIRST_LINE = 8, A8_DMA_LINES = 4 };
+enum { A8_WIDTH = 384, A8_HEIGHT = 240, A8_FIRST_LINE = 8, A8_DMA_LINES = 16 };
 
 // A scan line's playfield, as ANTIC makes it: for each colour clock the colour register it shows
 // (COLBK for none) and, for the one-bit high resolution modes, the two half-clock pixels
@@ -259,6 +259,9 @@ struct A8 {
 	const uint8_t* jitMap;
 	uint64_t ticks, done;
 	bool jitOpen;
+	// What ANTIC reads in each page, NULL where it isn't plain memory: the CPU's page, but for
+	// $4000-$7FFF on the XL/XE, where ANTIC has its own bank bit
+	const uint8_t* anticPage[256];
 	// The picture, which each frame draws again
 	uint32_t pixels[A8_WIDTH * A8_HEIGHT];
 	// The disk in no drive (the game's while the save disk is in drive 1), and a message for the
@@ -278,13 +281,6 @@ struct A8 {
 	bool lineKept[A8_HEIGHT];
 	uint8_t lineRegs[A8_HEIGHT][A8_WIDTH / 2];
 	uint32_t lineColours[A8_HEIGHT][9];
-	// Where the players and missiles start, one bit per colour clock, and the HPOS registers it was
-	// made from
-	struct A8Starts {
-		uint64_t at[4];
-	} starts;
-	uint8_t startsFrom[8];
-	bool startsMade;
 	// Which of cycles 107-113 come after a playfield fetch, bit c - 107
 	uint8_t lateFetch;
 };
@@ -327,8 +323,13 @@ bool a8CartPage(const struct A8* a, uint16_t address, const uint8_t** at);
 // An access to $D500-$D5FF
 void a8CartControl(struct A8* a, uint16_t address, uint8_t value);
 // A read of $D500-$D5FF: the board's register, or 0xFF where it has none
-bool a8PiaIrq(const struct A8* a);
 uint8_t a8CartControlRead(struct A8* a, uint16_t address);
+
+// Whether the PIA pulls the interrupt line: a port's CA2/CB2 flag (bit 6) set by an input mode
+// with its interrupt enabled (bit 3)
+static inline bool a8PiaIrq(const struct A8* a) {
+	return (a->pia.pactl & 0x68) == 0x48 || (a->pia.pbctl & 0x68) == 0x48;
+}
 
 // pixels.c: colour clocks with no player or missile on them, two pixels each, from their registers
 // (1-8) and the colours of registers 0-8
