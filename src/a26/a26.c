@@ -312,6 +312,10 @@ static void jitStart(struct A26* a) {
 	}
 }
 
+static const uint32_t emulatorPalettes[2][2][128] = {
+#include "palettes.inc"
+};
+
 // The TIA's colours: 16 hues of the colour subcarrier's phase at 8 brightnesses. PAL's hues
 // alternate sides of the colour wheel, and its first and last two are grey.
 static void makePalette(struct A26* a) {
@@ -350,6 +354,7 @@ static void makePalette(struct A26* a) {
 			pixel = pixel << 8 | (uint32_t) (v * 255 + 0.5);
 		}
 		a->palette[i] = pixel;
+		a->shown[i] = a->colourSet ? emulatorPalettes[a->colourSet - 1][a->palColors][i >> 1] : pixel;
 	}
 }
 
@@ -465,6 +470,8 @@ static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
 			|| nameHas(game->name, "(italy") || nameHas(game->name, "(uk")));
 	a->palColors = pal || a->knownPal;
 	a->detect = game->region == ATR_REGION_AUTO ? 40 : 0;
+	const char* colours = game->option ? game->option("a26_palette") : NULL;
+	a->colourSet = !colours ? 0 : !strcmp(colours, "stella") ? 1 : !strcmp(colours, "z26") ? 2 : 0;
 	const char* left = game->option ? game->option("a26_left") : NULL;
 	const char* right = game->option ? game->option("a26_right") : NULL;
 	const char* kinds[] = { "joystick", "paddles", "keypad", "driving", "genesis" };
@@ -608,7 +615,7 @@ static void run(void* console, const struct AtrInput* input) {
 		memcpy(a->rowColours[y], in, TIA_WIDTH);
 		a->rowKept[y] = true;
 		for (int x = 0; x < TIA_WIDTH; x++) {
-			out[x] = a->palette[in[x]];
+			out[x] = a->shown[in[x]];
 		}
 	}
 	blipEnd(&a->blip, a->tia.frameClock);
@@ -636,17 +643,39 @@ static double fps(void* console) {
 	return (a->pal ? 3546894.0 : 3579545.0) / TIA_LINE / lines;
 }
 
-enum { STATE_SIZE = offsetof(struct A26, rowKept) };
+// The machine as it stands, up to what isn't saved
+enum { STATE_WHOLE = offsetof(struct A26, rowKept), STATE_HOLES = 7 };
+
+// What a state leaves out of that, in the order of the struct: memory the board doesn't have, the
+// lines (the next frame draws each one it shows), the colours (made from the region) and the empty
+// part of the sound's buffer
+static int stateHoles(const struct A26* a, struct StateHole holes[STATE_HOLES]) {
+	int count = a26CartStateHoles(&a->cart, offsetof(struct A26, cart), holes);
+	if (!a->saveKey) {
+		holes[count].at = offsetof(struct A26, key.data);
+		holes[count++].size = sizeof(a->key.data);
+	}
+	holes[count].at = offsetof(struct A26, lines);
+	holes[count++].size = sizeof(a->lines);
+	holes[count].at = offsetof(struct A26, palette);
+	holes[count++].size = sizeof(a->palette);
+	blipStateHoles(offsetof(struct A26, blip), holes + count);
+	return count + 2;
+}
 
 static size_t stateSize(void* console) {
-	return STATE_SIZE;
+	struct StateHole holes[STATE_HOLES];
+	int const count = stateHoles(console, holes);
+	return stateKeptSize(STATE_WHOLE, holes, count);
 }
 
 static bool stateSave(void* console, uint8_t* data) {
 	struct A26* a = console;
 	tiaCatchUp(a);
 	a26CartSync(a, a->accesses);
-	memcpy(data, console, STATE_SIZE);
+	struct StateHole holes[STATE_HOLES];
+	int const count = stateHoles(a, holes);
+	stateKeptSave(data, a, STATE_WHOLE, holes, count);
 	return true;
 }
 
@@ -656,6 +685,7 @@ static bool loaded(struct A26* s, const struct A26* a) {
 		return false;
 	}
 	s->romCopy = a->romCopy;
+	s->saveKey = a->saveKey;
 	m6502Loaded(&s->cpu);
 	riotLoaded(&s->riot);
 	tiaLoaded(&s->tia);
@@ -670,7 +700,7 @@ static bool loaded(struct A26* s, const struct A26* a) {
 	STATE_WITHIN(s->height, 0, A26_MAX_LINES - s->firstLine);
 	STATE_WITHIN(s->detect, 0, 40);
 	STATE_WITHIN(s->detectPal, -40, 40);
-	bool* const flags[] = { &s->lastWrite, &s->wsync, &s->swapPorts, &s->swapPaddles, &s->knownPal, &s->saveKey, &s->pal,
+	bool* const flags[] = { &s->lastWrite, &s->wsync, &s->swapPorts, &s->swapPaddles, &s->knownPal, &s->pal,
 		&s->palColors, &s->frameDone };
 	for (unsigned i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
 		STATE_BOOL(*flags[i]);
@@ -680,21 +710,35 @@ static bool loaded(struct A26* s, const struct A26* a) {
 
 static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	struct A26* a = console;
-	if (size != STATE_SIZE) {
+	struct StateHole holes[STATE_HOLES];
+	int const count = stateHoles(a, holes);
+	// 1.3 and earlier saved the whole of it
+	bool const whole = size == STATE_WHOLE;
+	if (!whole && size != stateKeptSize(STATE_WHOLE, holes, count)) {
 		return false;
 	}
 	struct A26* s = malloc(sizeof(*s));
 	if (!s) {
 		return false;
 	}
-	memcpy(s, data, STATE_SIZE);
+	if (whole) {
+		memcpy(s, data, STATE_WHOLE);
+	} else {
+		// The holes keep what this console has: unused memory, and buffers with nothing in them
+		memcpy(s, a, STATE_WHOLE);
+		stateKeptLoad(s, data, STATE_WHOLE, holes, count);
+	}
 	bool ok = loaded(s, a);
+	bool const recolor = ok && s->palColors != a->palColors;
 	if (ok) {
-		memcpy(a, s, STATE_SIZE);
+		memcpy(a, s, STATE_WHOLE);
 	}
 	free(s);
 	if (!ok) {
 		return false;
+	}
+	if (recolor) {
+		makePalette(a);
 	}
 	a->tiaOwed = 0;
 	a->dpcApplied = a->accesses;

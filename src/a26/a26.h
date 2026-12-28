@@ -181,6 +181,10 @@ struct A26 {
 	uint8_t rowColours[A26_MAX_LINES][TIA_WIDTH];
 	// The last whole frame as pixels, which each frame makes again
 	uint32_t pixels[A26_MAX_LINES * TIA_WIDTH];
+	// The "2600 palette" option: whose colours the picture is shown in (0 worked out, 1 Stella's, 2 z26's),
+	// and those colours by number. A state holds palette, the same whatever is picked
+	uint8_t colourSet;
+	uint32_t shown[256];
 	// The recompiler (Balanced and Fast): its clock and how far the machine has run, in CPU cycles,
 	// the mirrors of the cartridge it has mapped (one per 8K) and the banks they were mapped with
 	struct Jit* jit;
@@ -223,6 +227,8 @@ bool a26DetectSaveKey(const uint8_t* rom, size_t size);
 // The board whose music the TIA samples
 enum { A26_SCHEME_DPC = 19, A26_SCHEME_DPCP = 24, A26_SCHEME_CDF = 25 };
 bool a26CartLoad(struct A26* a, const uint8_t* rom, size_t size, const char* name, char* error, size_t errorSize);
+// The memory of the board's that a state leaves out, the cartridge `at` bytes into the console
+int a26CartStateHoles(const struct A26Cart* c, size_t at, struct StateHole holes[2]);
 // A board from a save state: false if it is another game's
 bool a26CartLoaded(struct A26Cart* c, const struct A26Cart* live);
 void a26CartReset(struct A26* a);

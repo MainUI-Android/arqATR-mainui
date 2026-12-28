@@ -59,6 +59,7 @@ static unsigned portDevice[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
 static struct retro_core_option_v2_category optionCategories[] = {
 	{ "system", "System", "How closely the consoles are followed, the TV standard, the computer and its ROMs." },
+	{ "video", "Video", "The colours of the 2600's picture." },
 	{ "input", "Input", "What is plugged into the 2600's ports, how the paddles turn, the left stick, and the Lynx's ComLynx cable." },
 	{ "media", "Media and Saves", "The cartridge in the slot, and the 7800's High Score Cart." },
 	{ NULL, NULL, NULL },
@@ -72,27 +73,29 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
 	{ "arq_atr_region", "Region", NULL, "The TV standard. Auto goes by the file's name and header, and on the 2600 by how many lines the game draws.",
 		NULL, "system", { { "auto", "Auto" }, { "ntsc", "NTSC" }, { "pal", "PAL" }, { "secam", "SECAM (2600)" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_a8_machine", "Atari 8-Bit Computer", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Needs ATARIXL.ROM, or ATARIOSB.ROM for the 800, in the system folder. Applies on Restart.",
+	{ "arq_atr_a8_machine", "Atari 8-Bit Computer", NULL, "The 800XL suits most games; the 130XE adds 64K of banked RAM; the 800 (OS-B) is for the few older games the XL's OS breaks. Uses ATARIXL.ROM, or ATARIOSB.ROM for the 800, from the system folder, else the built-in AltirraOS. Applies when a game next starts.",
 		NULL, "system", { { "xl", "800XL (64K)" }, { "xe", "130XE (128K)" }, { "800", "800 (48K, OS-B)" }, { NULL, NULL } }, "xl" },
-	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies on Restart.",
+	{ "arq_atr_a8_basic", "Atari 8-Bit BASIC", NULL, "Auto turns BASIC on for a disk with DOS on it (its programs are mostly in BASIC) and off for a boot disk or a cartridge. Needs ATARIBAS.ROM. Applies when a game next starts.",
 		NULL, "system", { { "auto", "Auto" }, { "on", "On" }, { "off", "Off" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges through lynxboot.img from the system folder (needed for .lnx and .lyx games; .bll and .o programs run without it). The 5200 always needs 5200.rom; the 7800 has its own BIOS option.",
+	{ "arq_atr_bios", "Lynx Boot ROM", NULL, "Start Lynx cartridges with Atari's boot ROM when lynxboot.img is in the system folder. Off, or without the file, arqATR's own starts them. Applies when a game next starts.",
 		NULL, "system", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
-	{ "arq_atr_a78_bios", "7800 BIOS", NULL, "Run the BIOS at power-on, as the console does: the Atari logo, and on NTSC its check of the cartridge, before the game. Needs 7800 BIOS (U).rom, or 7800 BIOS (E).rom for PAL, in the system folder. A game the BIOS turns away starts without it. Applies on Restart.",
+	{ "arq_atr_a78_bios", "7800 BIOS", NULL, "Run the BIOS at power-on, as the console does: the Atari logo, and on NTSC its check of the cartridge, before the game. Needs 7800 BIOS (U).rom, or 7800 BIOS (E).rom for PAL, in the system folder. A game the BIOS turns away starts without it. Applies when a game next starts.",
 		NULL, "system", { { "off", "Off" }, { "on", "On" }, { NULL, NULL } }, "off" },
-	{ "arq_atr_a26_left", "2600 Left Controller", NULL, "What is plugged into the 2600's left port. Auto goes by the game. Applies on Restart.",
+	{ "arq_atr_a26_palette", "2600 Palette", NULL, "The colours the 2600's games are shown in: worked out from the video signal, or the ones Stella or z26 use. Applies when a game next starts.",
+		NULL, "video", { { "default", "Default" }, { "stella", "Stella" }, { "z26", "z26" }, { NULL, NULL } }, "default" },
+	{ "arq_atr_a26_left", "2600 Left Controller", NULL, "What is plugged into the 2600's left port. Auto goes by the game. Applies when a game next starts.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
-	{ "arq_atr_a26_right", "2600 Right Controller", NULL, "What is plugged into the 2600's right port. Auto goes by the game. Applies on Restart.",
+	{ "arq_atr_a26_right", "2600 Right Controller", NULL, "What is plugged into the 2600's right port. Auto goes by the game. Applies when a game next starts.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "keypad", "Keypad" }, { "driving", "Driving controller" }, { "genesis", "Genesis pad" }, { NULL, NULL } }, "auto" },
 	{ "arq_atr_paddle", "2600 Paddles", NULL, "Turning: the stick, D-pad and mouse turn the paddle while held or moved. Position: the stick's position is the knob's, end to end.",
 		NULL, "input", { { "relative", "Turning" }, { "absolute", "Position" }, { NULL, NULL } }, "relative" },
 	{ "arq_atr_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick. Paddles, the driving controller and the 5200's stick use it either way.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
-	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies on Restart.",
+	{ "arq_atr_lynx_link", "Lynx ComLynx Cable", NULL, "Two Lynxes joined by a ComLynx cable, side by side, for the games two people play over the cable; player 2's controller works the second. Applies when a game next starts.",
 		NULL, "input", { { "off", "Off" }, { "two", "Two Lynxes" }, { NULL, NULL } }, "off" },
-	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; with the owner's name, a blank cart first asks for it, as Atari's does. Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies on Restart.",
+	{ "arq_atr_a78_hsc", "7800 High Score Cart", NULL, "Keeps the best scores of the 7800 games that look for it, in the game's save file. Built-in is arqATR's own; with the owner's name, a blank cart first asks for it, as Atari's does. Atari's needs hiscore.rom in the system folder. Off leaves it out. Applies when a game next starts.",
 		NULL, "media", { { "builtin", "Built-in" }, { "builtin_owner", "Built-in, with the owner's name" }, { "atari", "Atari's" }, { "off", "Off" }, { NULL, NULL } }, "builtin" },
-	{ "arq_atr_a52_chips", "5200 16K Cartridge", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code. Applies on Restart.",
+	{ "arq_atr_a52_chips", "5200 16K Cartridge", NULL, "A 16K 5200 game is one chip or two 8K chips. Auto tells by its code. Applies when a game next starts.",
 		NULL, "media", { { "auto", "Auto" }, { "1", "One 16K chip" }, { "2", "Two 8K chips" }, { NULL, NULL } }, "auto" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
@@ -163,7 +166,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqATR";
 	info->library_version = ARQ_ATR_VERSION;
-	info->valid_extensions = "a26|bin|a52|a78|lnx|lyx|o|bll|atr|atx|scp|xfd|car|rom|xex|cas";
+	info->valid_extensions = "a26|bin|a52|a78|lnx|lyx|o|bll|atr|atx|scp|xfd|car|rom|xex|cas|m3u";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -330,10 +333,15 @@ static void loadBios(enum AtrRegion region) {
 		bios = arqReadFile(path, &biosSize);
 	}
 	if (!bios && core->system == ATR_5200) {
-		message("arqATR: 5200.rom isn't in the system folder; games may not start");
+		message("arqATR: 5200.rom isn't in the system folder; using arqATR's own BIOS");
 	}
 	if (!bios && core->system == ATR_7800) {
 		message("arqATR: the 7800 BIOS isn't in the system folder; the game starts without it");
+	}
+	if (!bios && core->system == ATR_800) {
+		char text[128];
+		snprintf(text, sizeof(text), "arqATR: %s isn't in the system folder; using the built-in AltirraOS", names[0]);
+		message(text);
 	}
 	if (core->system == ATR_800) {
 		char path[1024];
@@ -550,13 +558,111 @@ static void describeInput(void) {
 #undef A52
 }
 
-// Disc Control on the 8-bit computers: the game's disk (image 0) or the save disk (1) in drive 1
-static bool diskOut;
+// Disc Control on the 8-bit computers: the images that can go in drive 1. The disk the game came on, or a
+// playlist's disks; then the save disk; then any the frontend adds
+#define DISKS_MOST 32
+#define DISK_NONE (~0u)
+static struct Disk {
+	char* path; // NULL for the save disk and for a slot added but not yet filled
+	bool save, started; // started: the game's one disk, loaded by itself
+} disks[DISKS_MOST];
+static unsigned diskTotal;
 static unsigned diskIndex;
+static unsigned diskInside; // the image the console holds as the game's disk, or DISK_NONE
+static bool diskOut;
+
+static void forgetDisks(void) {
+	for (unsigned i = 0; i < diskTotal; i++) {
+		free(disks[i].path);
+	}
+	memset(disks, 0, sizeof(disks));
+	diskTotal = diskIndex = diskInside = 0;
+	diskOut = false;
+}
+
+// (the last place is left for the save disk)
+static bool addDisk(const char* folder, const char* name) {
+	if (diskTotal == DISKS_MOST - 1) {
+		return false;
+	}
+	bool const whole = !*folder || name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':');
+	size_t const length = (whole ? 0 : strlen(folder) + 1) + strlen(name) + 1;
+	char* path = malloc(length);
+	if (!path) {
+		return false;
+	}
+	snprintf(path, length, "%s%s%s", whole ? "" : folder, whole ? "" : "/", name);
+	disks[diskTotal++].path = path;
+	return true;
+}
+
+static bool isPlaylist(const char* path) {
+	size_t const length = strlen(path);
+	const char* end = length > 4 ? path + length - 4 : "";
+	return end[0] == '.' && tolower((unsigned char) end[1]) == 'm' && end[2] == '3' && tolower((unsigned char) end[3]) == 'u';
+}
+
+// A playlist names a disk on each line, beside itself unless the name is a whole path. The first is then
+// loaded in its place: it is left in gameData.
+static bool openPlaylist(const char* path) {
+	char folder[1024];
+	snprintf(folder, sizeof(folder), "%s", path);
+	char* slash = strrchr(folder, '/');
+	char* back = strrchr(folder, '\\');
+	slash = back && (!slash || back > slash) ? back : slash;
+	*(slash ? slash : folder) = 0;
+	// (past the byte order mark some editors put first)
+	for (size_t at = gameSize >= 3 && !memcmp(gameData, "\xEF\xBB\xBF", 3) ? 3 : 0; at < gameSize;) {
+		size_t end = at;
+		while (end < gameSize && gameData[end] != '\n') {
+			end++;
+		}
+		size_t last = end;
+		while (last > at && isspace(gameData[last - 1])) {
+			last--;
+		}
+		if (last > at && gameData[at] != '#') {
+			char name[1024];
+			snprintf(name, sizeof(name), "%.*s", (int) (last - at), (const char*) gameData + at);
+			addDisk(folder, name);
+		}
+		at = end + 1;
+	}
+	free(gameData);
+	gameData = diskTotal ? arqReadFile(disks[0].path, &gameSize) : NULL;
+	return gameData && gameSize;
+}
+
+// Puts the picked image in drive 1, reading it first when the console holds another
+static bool diskPut(void) {
+	if (diskOut || diskIndex >= diskTotal) {
+		return core->insertDisk(console, -1);
+	}
+	if (disks[diskIndex].save) {
+		return core->insertDisk(console, 1);
+	}
+	if (diskIndex != diskInside) {
+		// The disk the game started on is still in memory, and may have no file of its own (in an archive)
+		bool const started = disks[diskIndex].started;
+		size_t size = gameSize;
+		uint8_t* data = started ? gameData : disks[diskIndex].path ? arqReadFile(disks[diskIndex].path, &size) : NULL;
+		bool const ok = data && core->loadDisk(console, data, size);
+		if (!started) {
+			free(data);
+		}
+		if (!ok) {
+			message("arqATR: that disk can't be read");
+			core->insertDisk(console, -1);
+			return false;
+		}
+		diskInside = diskIndex;
+	}
+	return core->insertDisk(console, 0);
+}
 
 static bool diskSetEject(bool out) {
 	diskOut = out;
-	return core->insertDisk(console, out ? -1 : (int) diskIndex);
+	return diskPut();
 }
 
 static bool diskGetEject(void) {
@@ -567,24 +673,49 @@ static unsigned diskGetIndex(void) {
 	return diskIndex;
 }
 
+// An index past the last one is an empty drive
 static bool diskSetIndex(unsigned index) {
-	if (index > 1) {
-		return false;
-	}
 	diskIndex = index;
-	return diskOut || core->insertDisk(console, (int) index);
+	return diskOut || diskPut();
 }
 
 static unsigned diskCount(void) {
-	return 2;
+	return diskTotal;
 }
 
 static bool diskReplace(unsigned index, const struct retro_game_info* info) {
-	return false;
+	if (index >= diskTotal || disks[index].save || (info && !info->path)) {
+		return false;
+	}
+	if (!info) {
+		// The image leaves the list
+		free(disks[index].path);
+		memmove(&disks[index], &disks[index + 1], (--diskTotal - index) * sizeof(disks[0]));
+		memset(&disks[diskTotal], 0, sizeof(disks[0]));
+		diskIndex -= diskIndex > index;
+		if (diskInside != DISK_NONE) {
+			diskInside = diskInside == index ? DISK_NONE : diskInside - (diskInside > index);
+		}
+		return true;
+	}
+	size_t const length = strlen(info->path) + 1;
+	char* path = malloc(length);
+	if (!path) {
+		return false;
+	}
+	memcpy(path, info->path, length);
+	free(disks[index].path);
+	disks[index] = (struct Disk) { .path = path };
+	diskInside = diskInside == index ? DISK_NONE : diskInside;
+	return true;
 }
 
 static bool diskAdd(void) {
-	return false;
+	if (diskTotal == DISKS_MOST) {
+		return false;
+	}
+	disks[diskTotal++] = (struct Disk) { 0 };
+	return true;
 }
 
 static bool diskInitial(unsigned index, const char* path) {
@@ -592,23 +723,40 @@ static bool diskInitial(unsigned index, const char* path) {
 }
 
 static bool diskPath(unsigned index, char* path, size_t length) {
-	return false;
-}
-
-static bool diskLabel(unsigned index, char* label, size_t length) {
-	if (index > 1 || !length) {
+	if (index >= diskTotal || !disks[index].path || !length) {
 		return false;
 	}
-	snprintf(label, length, "%s", index ? "Save disk" : "Game disk");
+	snprintf(path, length, "%s", disks[index].path);
 	return true;
 }
 
-static void offerDisks(void) {
-	diskOut = false;
-	diskIndex = 0;
+static bool diskLabel(unsigned index, char* label, size_t length) {
+	if (index >= diskTotal || !length) {
+		return false;
+	}
+	if (disks[index].save || disks[index].started) {
+		snprintf(label, length, "%s", disks[index].save ? "Save disk" : "Game disk");
+	} else if (disks[index].path) {
+		baseName(disks[index].path, label, length);
+		char* dot = strrchr(label, '.');
+		if (dot) {
+			*dot = 0;
+		}
+	} else {
+		return false;
+	}
+	return true;
+}
+
+static void offerDisks(const char* path) {
 	if (!core->insertDisk || !core->insertDisk(console, 0)) {
 		return;
 	}
+	if (!diskTotal && addDisk("", path)) {
+		disks[0].started = true;
+	}
+	diskAdd();
+	disks[diskTotal - 1].save = true;
 	unsigned version = 0;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version) && version >= 1) {
 		struct retro_disk_control_ext_callback ext = { diskSetEject, diskGetEject, diskGetIndex, diskSetIndex, diskCount,
@@ -634,6 +782,15 @@ bool retro_load_game(const struct retro_game_info* game) {
 	gameSize = game->size;
 	gameData = malloc(gameSize);
 	memcpy(gameData, game->data, gameSize);
+	forgetDisks();
+	if (isPlaylist(path)) {
+		if (!openPlaylist(path)) {
+			message("arqATR: the playlist's first disk can't be read");
+			return false;
+		}
+		path = disks[0].path;
+		baseName(path, gameName, sizeof(gameName));
+	}
 	core = coreFor(path, gameData, gameSize, gameName);
 	if (!core) {
 		message("arqATR: this file isn't a game for any console it runs");
@@ -669,7 +826,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	plugPorts();
 	findStickUse(stickUse);
 	describeInput();
-	offerDisks();
+	offerDisks(path);
 	return true;
 }
 
@@ -688,6 +845,7 @@ void retro_unload_game(void) {
 	bios = NULL;
 	free(bios2);
 	bios2 = NULL;
+	forgetDisks();
 }
 
 unsigned retro_get_region(void) {

@@ -26,8 +26,10 @@ was checked and how.
 the game's folder (a name with `2600`, `5200`, `7800` or `lynx` in it), then by the file: its
 header, its extension, and for a bare `.bin` the 7800 cartridge signature (anything else is a 2600
 game). Games inside `.zip` files are unpacked by the frontend. The system folder holds the BIOS
-files: `5200.rom` and `lynxboot.img` (both needed; Lynx `.bll` programs run without it), and the
-computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
+files, all optional: `5200.rom`, `lynxboot.img` and the computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and
+`ATARIOSB.ROM`. Without `lynxboot.img`, Lynx cartridges start with arqATR's own boot ROM
+(`src/lynx/boot.s`), which starts every one in my library but a prototype that runs part of Atari's.
+Without `5200.rom`, the 5200 uses arqATR's own BIOS (`src/a8/bios5200.s`).
 
 | | 2600 | 5200 | 7800 | Lynx |
 |---|---|---|---|---|
@@ -42,6 +44,7 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
 | L2 / R2 | colour / B&W | `3` / `0` | | |
 | R3 | | Reset | | |
 
+- **2600 colours:** the "2600 Palette" option shows games in Stella's or z26's colours instead.
 - **Left stick:** it presses the D-pad too, on every console and the computers; the "Left Stick as D-Pad"
   option turns that off. Paddles, the driving controller and the 5200's own analog stick keep it for
   themselves.
@@ -58,11 +61,13 @@ computers' `ATARIXL.ROM`, `ATARIBAS.ROM` and `ATARIOSB.ROM`.
   and right its trigger; for any other paddle game, turn "Left Stick as D-Pad" off. Start, Select and X
   are the console's Start, Select and Option keys (F4, F3, F2 on the keyboard), L2 or F5 is Reset, F7
   Break, Y the space bar and R Return; the host keyboard is the Atari's (arrows are control with
-  `- = + *`, F1 Help, \` the inverse key). The system folder needs `ATARIXL.ROM` (or `ATARIOSB.ROM`
-  for the 800) and, for BASIC, `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go
-  to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
+  `- = + *`, F1 Help, \` the inverse key). The computers start with `ATARIXL.ROM` (or
+  `ATARIOSB.ROM` for the 800) from the system folder, and without it with the built-in AltirraOS, which
+  some programs don't run on. A save state only loads with the OS it was made on.
+  BASIC needs `ATARIBAS.ROM`. Games in a folder named `atari800` or `atarixe` go to the computers. The game's disk is write-protected; drive 2 holds a blank DOS 2 disk that is
   kept as the save file. For games that only save to drive 1, Disc Control can swap the save disk
-  in ("Save disk") and the game's back ("Game disk").
+  in ("Save disk") and the game's back ("Game disk"). For a game on several disks, load an `.m3u` that
+  names one disk on each line, or add disks from the frontend's Disc Control.
 - **7800 High Score Cart:** games that look for it keep their best scores in the save file. The
   built-in cart is arqATR's own and stores scores the way Atari's does, so a save file works with
   either; the "7800 High Score Cart" option can use Atari's ROM instead (`hiscore.rom` in the system
@@ -122,8 +127,13 @@ adds overhead; timings are for locating hot paths, not benchmarking release spee
 
 GPL-2.0-or-later (`LICENSE`).
 
+The 2600's other palettes (`src/a26/palettes.inc`) are Stella's (GPL-2.0-or-later).
+
 The game tables are facts gathered from sources that allow it: `src/lynx/games.inc` from MAME's Lynx
 software list (CC0-1.0), the cartridges' own LNX headers and two rotations seen on screen
 (`tools/lynxgames.py`); `src/a78/games.inc` from MAME's 7800 software list (CC0-1.0,
 `tools/a78games.py`); `src/a26/games.inc` from Stella's game properties (GPL-2.0-or-later,
 `tools/a26games.py`).
+
+The built-in OS ROMs (`src/a8/altirraos-*.inc`) are AltirraOS 3.49, © 2008-2026 Avery Lee, under an
+all-permissive notice (`LICENSES/AltirraOS.txt`).

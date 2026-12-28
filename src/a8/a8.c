@@ -2826,11 +2826,19 @@ static enum AtrDevice computerDevice(void* console, int port) {
 	return ((const struct A8*) console)->paddles ? ATR_PADDLES : ATR_JOYSTICK;
 }
 
+// AltirraOS, Avery Lee's replacement for the Atari's OS ROMs, for a system folder without one
+static const uint8_t builtInXl[0x4000] = {
+#include "altirraos-xl.inc"
+};
+static const uint8_t builtIn800[0x2800] = {
+#include "altirraos-800.inc"
+};
+
 static void* createComputer(const struct AtrGame* game, char* error, size_t errorSize) {
 	const char* machine = game->option ? game->option("a8_machine") : NULL;
 	bool old = machine && !strcmp(machine, "800");
 	size_t osSize = old ? 0x2800 : 0x4000;
-	if (!game->bios || game->biosSize != osSize) {
+	if (game->bios && game->biosSize != osSize) {
 		snprintf(error, errorSize, old ? "the Atari 800 needs its OS ROM (ATARIOSB.ROM, 10240 bytes)"
 			: "the Atari XL/XE needs its OS ROM (ATARIXL.ROM, 16384 bytes)");
 		return NULL;
@@ -2842,7 +2850,7 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 	a->computer = true;
 	a->xl = !old;
 	a->xe = machine && !strcmp(machine, "xe");
-	memcpy(a->os + (0x4000 - osSize), game->bios, osSize);
+	memcpy(a->os + (0x4000 - osSize), game->bios ? game->bios : old ? builtIn800 : builtInXl, osSize);
 	a->pal = game->region == ATR_REGION_PAL || (game->region == ATR_REGION_AUTO && (nameHas(game->name, "(europe")
 		|| nameHas(game->name, "(pal") || nameHas(game->name, "(germany") || nameHas(game->name, "(france")
 		|| nameHas(game->name, "(uk")));
@@ -2942,15 +2950,15 @@ static void* createComputer(const struct AtrGame* game, char* error, size_t erro
 }
 
 static void* create(const struct AtrGame* game, char* error, size_t errorSize) {
-	if (!game->bios || game->biosSize < 0x800) {
-		snprintf(error, errorSize, "the Atari 5200 needs its BIOS (5200.rom, 2048 bytes)");
-		return NULL;
-	}
 	struct A8* a = calloc(1, sizeof(*a));
 	if (!a) {
 		return NULL;
 	}
-	memcpy(a->bios, game->bios + game->biosSize - 0x800, 0x800);
+	// Atari's BIOS if there is one, else arqATR's own (bios5200.s)
+	static const uint8_t ownBios[0x800] = {
+#include "bios5200.inc"
+	};
+	memcpy(a->bios, game->bios && game->biosSize >= 0x800 ? game->bios + game->biosSize - 0x800 : ownBios, 0x800);
 	size_t size = game->size;
 	if (size > A8_FILE_MOST) {
 		snprintf(error, errorSize, "too large for a 5200 cartridge (%zu bytes)", size);
@@ -3122,7 +3130,7 @@ static bool stateSave(void* console, uint8_t* data) {
 }
 
 // A state brought into the range this machine can be in, or false if it is for another machine or
-// game. The ROMs, the media and what was found in them are the live machine's; pointers are made
+// game. The other ROMs, the media and what was found in them are the live machine's; pointers are made
 // again from them.
 static bool loaded(struct A8* s, const struct A8* a) {
 	STATE_BOOL(s->computer);
@@ -3134,7 +3142,11 @@ static bool loaded(struct A8* s, const struct A8* a) {
 		|| s->cartKind != a->cartKind) {
 		return false;
 	}
-	memcpy(s->bios, a->bios, sizeof(s->bios));
+	// The CPU, its stack and the vectors in RAM point into the OS the state was made on
+	if (s->computer && memcmp(s->os, a->os, sizeof(s->os))) {
+		return false;
+	}
+	// The 5200's BIOS stays the state's: the CPU may be in it, and this console may have the other one
 	memcpy(s->os, a->os, sizeof(s->os));
 	memcpy(s->basic, a->basic, sizeof(s->basic));
 	s->lines = a->lines;
@@ -3254,9 +3266,15 @@ static bool stateLoad(void* console, const uint8_t* data, size_t size) {
 	}
 	memcpy(s, data, STATE_SIZE);
 	bool ok = loaded(s, a);
+	if (!ok && a->computer && s->xl == a->xl && memcmp(s->os, a->os, sizeof(s->os))) {
+		a->notice = "arqATR: that state was made with another OS ROM";
+	}
 	if (ok) {
 		if (a->jit) {
 			jitReloading(a->jit, a->ram, s->ram, sizeof(a->ram));
+			if (memcmp(a->bios, s->bios, sizeof(a->bios))) {
+				jitFlush(a->jit);
+			}
 		}
 		memcpy(a, s, STATE_SIZE);
 	}
@@ -3298,6 +3316,23 @@ static bool insertDisk(void* console, int which) {
 	return game.image != NULL;
 }
 
+static bool loadDisk(void* console, const uint8_t* data, size_t size) {
+	struct A8* a = console;
+	struct A8Disk* place = a->disk[0].image && !a->disk[0].save ? &a->disk[0]
+		: a->disk[1].image && !a->disk[1].save ? &a->disk[1] : &a->shelf;
+	struct A8Disk* image = malloc(sizeof(*image));
+	char error[64];
+	bool const ok = image && a8DiskLoad(image, data, size, error, sizeof(error));
+	if (ok) {
+		a8DiskFree(place);
+		*place = *image;
+	} else if (image) {
+		a8DiskFree(image);
+	}
+	free(image);
+	return ok;
+}
+
 static const char* notice(void* console) {
 	struct A8* a = console;
 	const char* text = a->notice;
@@ -3334,5 +3369,6 @@ const struct AtrCore a8Core = {
 	.system = ATR_800, .name = "Atari 8-bit computer", .create = createComputer, .destroy = destroy,
 	.reset = reset, .run = run, .video = video, .audio = audio, .fps = fps, .stateSize = stateSize,
 	.stateSave = stateSave, .stateLoad = stateLoad, .memory = memory, .device = computerDevice, .insertDisk = insertDisk,
+	.loadDisk = loadDisk,
 	.notice = notice,
 };
