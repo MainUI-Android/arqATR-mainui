@@ -77,7 +77,8 @@ struct Pia {
 
 // The largest cartridge, disk or tape image taken: 16 MB
 enum { A8_FILE_MOST = 0x1000000 };
-enum A8Cart { A8_CART_NONE, A8_CART_8K, A8_CART_16K, A8_CART_XEGS, A8_CART_XEGS_SWITCH, A8_CART_SIC };
+// (A8_CART_SUPER is the 5200's only one: the others are the computers')
+enum A8Cart { A8_CART_NONE, A8_CART_8K, A8_CART_16K, A8_CART_XEGS, A8_CART_XEGS_SWITCH, A8_CART_SIC, A8_CART_SUPER };
 
 // A disk drive on the serial bus with its image: sectors of 128 or 256 bytes, the first three
 // always 128; an ATX image also has each track's sectors where they are on the disk
@@ -298,8 +299,8 @@ bool a8DiskLoad(struct A8Disk* d, const uint8_t* data, size_t size, char* error,
 void a8DiskFree(struct A8Disk* d);
 // A blank single density disk formatted by DOS 2, to save games on
 bool a8SaveDisk(struct A8Disk* d);
-// A DOS 2 directory on the disk: sector 360's VTOC and a used entry at sector 361
-bool a8DiskHasDos(const struct A8Disk* d);
+// A DOS 2 disk with a saved BASIC program in its directory
+bool a8DiskHasBasic(const struct A8Disk* d);
 // A byte the computer sent (SEROUT), and the command line going low or high (PBCTL's CB2)
 void a8SioSend(struct A8* a, uint8_t byte);
 void a8SioCommandLine(struct A8* a, bool asserted);
